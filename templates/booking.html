@@ -24,7 +24,7 @@
 </div>
 <script src="/static/js/app.js"></script>
 <script>
-const user = {{ .user }};
+const user = {{ .user | json }};
 const BOOKING_ID = parseInt('{{ .booking_id }}');
 initSSE();
 window.onBookingChange = () => load();

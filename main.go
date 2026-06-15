@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"encoding/json"
 	"html/template"
 	"net/http"
 	"os"
@@ -61,7 +62,12 @@ func main() {
 
 	r.Static("/static", "./static")
 
-	tpl := template.New("").Funcs(template.FuncMap{})
+	tpl := template.New("").Funcs(template.FuncMap{
+		"json": func(v interface{}) template.JS {
+			b, _ := json.Marshal(v)
+			return template.JS(b)
+		},
+	})
 	tpl, err = loadTemplates(tpl, "./templates")
 	if err != nil {
 		logger.Fatal().Err(err).Msg("load templates")

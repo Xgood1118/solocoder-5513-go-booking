@@ -34,7 +34,7 @@
 </div>
 <script src="/static/js/app.js"></script>
 <script>
-const user = {{ .user }};
+const user = {{ .user | json }};
 initSSE();
 window.onBookingChange = () => loadBookings();
 function logout(){ fetch('/api/logout',{method:'POST'}).then(()=>location.href='/login'); }

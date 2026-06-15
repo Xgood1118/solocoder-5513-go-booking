@@ -37,7 +37,7 @@
 </div>
 <script src="/static/js/app.js"></script>
 <script>
-const user = {{ .user }};
+const user = {{ .user | json }};
 document.getElementById('tz-label').textContent = TZ;
 initSSE();
 window.onBookingChange = () => loadRooms();
@@ -114,4 +114,17 @@ async function openBook(roomId){
   try {
     const b = await API.post('/api/bookings', {
       room_id: roomId, topic: f.topic, attendees: parseInt(f.attendees||1),
-      start_time:
+      start_time: fromInputToUTC(f.start_time),
+      end_time: fromInputToUTC(f.end_time),
+    });
+    showToast('预定成功！','success');
+    setTimeout(()=>location.href='/bookings/'+b.id,500);
+  } catch(e) {
+    showToast(e.message,'error');
+  }
+}
+
+loadRooms();
+</script>
+</body>
+</html>
