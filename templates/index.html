@@ -1,0 +1,117 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>会议室预定系统</title>
+<link rel="stylesheet" href="/static/css/style.css">
+</head>
+<body>
+<nav class="navbar">
+  <span class="brand">🏢 会议室预定</span>
+  <nav>
+    <a href="/" class="active">📋 会议室列表</a>
+    <a href="/calendar">📅 日历周视图</a>
+    {{ if .user.is_admin }}<a href="/admin">⚙️ 管理后台</a>{{ end }}
+  </nav>
+  <div class="user">
+    <span>{{ .user.name }}{{ if .user.is_admin }} 👑{{ end }}</span>
+    <button class="btn btn-sm" onclick="logout()">退出</button>
+  </div>
+</nav>
+<div class="container">
+  <h2 style="margin-bottom:16px;">可预定会议室</h2>
+  <div class="filters">
+    <select id="f-floor"><option value="">所有楼层</option></select>
+    <input id="f-capacity" type="number" placeholder="最少容纳人数" min="1" style="width:140px;">
+    <div style="display:flex;gap:6px;align-items:center;flex-wrap:wrap;">
+      <label style="font-size:13px;display:flex;align-items:center;gap:4px;"><input type="checkbox" value="1" class="f-dev">投影</label>
+      <label style="font-size:13px;display:flex;align-items:center;gap:4px;"><input type="checkbox" value="2" class="f-dev">电视</label>
+      <label style="font-size:13px;display:flex;align-items:center;gap:4px;"><input type="checkbox" value="4" class="f-dev">视频会议</label>
+      <label style="font-size:13px;display:flex;align-items:center;gap:4px;"><input type="checkbox" value="8" class="f-dev">白板</label>
+    </div>
+    <button class="btn btn-sm" onclick="loadRooms()">筛选</button>
+    <button class="btn btn-sm" onclick="resetFilters()">重置</button>
+    <div style="margin-left:auto;"><span style="font-size:13px;color:#64748b;">时区: </span><b id="tz-label" style="font-size:13px;">-</b></div>
+  </div>
+  <div id="rooms-grid" class="grid grid-rooms"></div>
+</div>
+<script src="/static/js/app.js"></script>
+<script>
+const user = {{ .user }};
+document.getElementById('tz-label').textContent = TZ;
+initSSE();
+window.onBookingChange = () => loadRooms();
+
+function logout(){ fetch('/api/logout',{method:'POST'}).then(()=>location.href='/login'); }
+
+let ALL_ROOMS = [];
+async function loadRooms(){
+  const qs = [];
+  const f = document.getElementById('f-floor').value; if(f) qs.push('floor='+f);
+  const c = document.getElementById('f-capacity').value; if(c) qs.push('capacity='+c);
+  let d = 0; document.querySelectorAll('.f-dev:checked').forEach(cb => d |= parseInt(cb.value));
+  if(d) qs.push('devices='+d);
+  try {
+    const list = await API.get('/api/rooms?'+qs.join('&'));
+    ALL_ROOMS = list;
+    renderRooms(list);
+    const floors = [...new Set(list.map(r=>r.floor))].sort((a,b)=>a-b);
+    const sel = document.getElementById('f-floor'); const cur = sel.value;
+    sel.innerHTML = '<option value="">所有楼层</option>' + floors.map(f=>`<option value="${f}">${f}楼</option>`).join('');
+    sel.value = cur;
+  } catch(e) { showToast(e.message,'error'); }
+}
+
+function renderRooms(rooms){
+  const grid = document.getElementById('rooms-grid');
+  if(!rooms.length){ grid.innerHTML = '<div style="color:#64748b;padding:40px;text-align:center;grid-column:1/-1;">暂无匹配的会议室</div>'; return; }
+  grid.innerHTML = rooms.map(r => {
+    const devices = [];
+    if(r.devices & 1) devices.push('投影'); if(r.devices & 2) devices.push('电视');
+    if(r.devices & 4) devices.push('视频会议'); if(r.devices & 8) devices.push('白板');
+    return `<div class="room-card ${r.enabled?'':'disabled'}" onclick="openBook(${r.id})" ${r.enabled?'':'title="会议室已下架"'}>
+      <h4>${r.name}</h4>
+      <div class="room-meta"><span>📍 ${r.floor}楼</span><span>👥 容纳${r.capacity}人</span></div>
+      <div class="device-tags">${devices.map(d=>`<span class="device-tag">${d}</span>`).join('')}</div>
+      ${r.enabled ? `<button class="btn btn-primary btn-sm" onclick="event.stopPropagation();openBook(${r.id})">立即预定</button>`
+        : `<span class="status-badge status-canceled">已下架</span>`}
+    </div>`;
+  }).join('');
+}
+
+function resetFilters(){
+  document.getElementById('f-floor').value = '';
+  document.getElementById('f-capacity').value = '';
+  document.querySelectorAll('.f-dev').forEach(cb => cb.checked = false);
+  loadRooms();
+}
+
+function defaultTime(offsetMin){
+  const d = new Date(); d.setMinutes(d.getMinutes() + offsetMin);
+  d.setSeconds(0,0);
+  if(d.getMinutes() % 15 !== 0) d.setMinutes(Math.ceil(d.getMinutes()/15)*15);
+  return `${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,'0')}-${String(d.getDate()).padStart(2,'0')}T${String(d.getHours()).padStart(2,'0')}:${String(d.getMinutes()).padStart(2,'0')}`;
+}
+
+async function openBook(roomId){
+  const room = ALL_ROOMS.find(r => r.id === roomId); if(!room) return;
+  const st = defaultTime(30);
+  const et = defaultTime(30+60);
+  const r = await Modal(`<h3>预定: ${room.name}</h3>
+    <div style="margin-bottom:10px;font-size:13px;color:#64748b;">📍 ${room.floor}楼 · 👥 最多${room.capacity}人</div>
+    <form>
+      <div class="form-row"><label>会议主题</label><input name="topic" required placeholder="例如: Q2产品评审会"></div>
+      <div class="form-row"><label>开始时间</label><input type="datetime-local" name="start_time" required value="${st}"></div>
+      <div class="form-row"><label>结束时间</label><input type="datetime-local" name="end_time" required value="${et}"></div>
+      <div class="form-row"><label>参会人数</label><input type="number" name="attendees" min="1" max="${room.capacity}" value="1"></div>
+    </form>
+    <div class="modal-actions">
+      <button class="btn" data-action="cancel">取消</button>
+      <button class="btn btn-primary" data-action="submit">确认预定</button>
+    </div>`);
+  if(!r || r.action !== 'submit') return;
+  const f = r.form;
+  try {
+    const b = await API.post('/api/bookings', {
+      room_id: roomId, topic: f.topic, attendees: parseInt(f.attendees||1),
+      start_time:

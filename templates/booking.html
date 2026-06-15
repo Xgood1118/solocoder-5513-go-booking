@@ -1,0 +1,137 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>预定详情 · 会议室预定系统</title>
+<link rel="stylesheet" href="/static/css/style.css">
+</head>
+<body>
+<nav class="navbar">
+  <span class="brand">🏢 会议室预定</span>
+  <nav>
+    <a href="/">📋 会议室列表</a>
+    <a href="/calendar">📅 日历周视图</a>
+    {{ if .user.is_admin }}<a href="/admin">⚙️ 管理后台</a>{{ end }}
+  </nav>
+  <div class="user">
+    <span>{{ .user.name }}{{ if .user.is_admin }} 👑{{ end }}</span>
+    <button class="btn btn-sm" onclick="logout()">退出</button>
+  </div>
+</nav>
+<div class="container">
+  <div class="breadcrumb"><a href="/">首页</a> / <a href="/calendar">日历</a> / 预定详情</div>
+  <div id="detail-card"></div>
+</div>
+<script src="/static/js/app.js"></script>
+<script>
+const user = {{ .user }};
+const BOOKING_ID = parseInt('{{ .booking_id }}');
+initSSE();
+window.onBookingChange = () => load();
+function logout(){ fetch('/api/logout',{method:'POST'}).then(()=>location.href='/login'); }
+
+let B = null, R = null;
+async function load(){
+  try {
+    [B, R] = await Promise.all([API.get('/api/bookings/'+BOOKING_ID), API.get('/api/rooms')]);
+    render();
+  } catch(e) { showToast(e.message, 'error'); setTimeout(()=>location.href='/',1500); }
+}
+
+function render(){
+  const room = R.find(r => r.id === B.room_id);
+  const isOwner = user.id === B.user_id;
+  const isAdmin = user.is_admin;
+  const canEdit = isOwner || isAdmin;
+  const card = document.getElementById('detail-card');
+  const now = new Date();
+  const st = new Date(B.start_time), et = new Date(B.end_time);
+  const inCheckinWindow = now >= new Date(st.getTime() - 15*60000) && now <= new Date(et.getTime() + 15*60000);
+  card.innerHTML = `<div class="card">
+    <div style="display:flex;align-items:center;gap:12px;margin-bottom:20px;">
+      <h2 style="margin:0;flex:1;">${escapeHtml(B.topic)}</h2>
+      <span class="status-badge status-${B.status}">${statusLabel(B.status)}</span>
+      ${B.checked_in ? '<span class="status-badge status-ongoing">✓ 已签到</span>' : ''}
+    </div>
+    <div class="detail-row"><div class="label">预定编号</div><div class="value"><b style="font-size:1.1rem;letter-spacing:2px;">${B.booking_code}</b>
+      <button class="btn btn-sm" style="margin-left:8px;" onclick="copyCode()">复制编号</button>
+      <button class="btn btn-sm" style="margin-left:4px;" onclick="openQR()">查看签到二维码</button></div></div>
+    <div class="detail-row"><div class="label">会议室</div><div class="value">${room?room.name:'-'}</div></div>
+    <div class="detail-row"><div class="label">预定人</div><div class="value">${B.user_name}${isOwner?' (你)':''}</div></div>
+    <div class="detail-row"><div class="label">开始时间</div><div class="value">${fmtDT(B.start_time)}</div></div>
+    <div class="detail-row"><div class="label">结束时间</div><div class="value">${fmtDT(B.end_time)}</div></div>
+    <div class="detail-row"><div class="label">会议时长</div><div class="value">${Math.round((et-st)/60000)} 分钟</div></div>
+    <div class="detail-row"><div class="label">参会人数</div><div class="value">${B.attendees} 人</div></div>
+    <div class="detail-row"><div class="label">签到情况</div><div class="value">${B.checked_in ? `已签到 (${fmtDT(B.check_in_time)})` : '未签到'}</div></div>
+    <div class="detail-row"><div class="label">创建时间</div><div class="value">${fmtDT(B.created_at)}</div></div>
+    <div style="margin-top:20px;display:flex;gap:10px;flex-wrap:wrap;">
+      ${(B.status === 'booked' || B.status === 'ongoing') && inCheckinWindow && canEdit ? `<button class="btn btn-success" onclick="checkin()">✍️ 签到</button>` : ''}
+      ${B.status === 'booked' && canEdit ? `<button class="btn btn-primary" onclick="editBooking()">✏️ 修改</button>` : ''}
+      ${B.status !== 'canceled' && B.status !== 'completed' && B.status !== 'timeout' && canEdit ? `<button class="btn btn-danger" onclick="cancelBooking()">❌ 取消预定</button>` : ''}
+      ${isAdmin ? `<button class="btn btn-danger" onclick="adminDelete()">🗑 强制删除(管理员)</button>` : ''}
+      <button class="btn" onclick="history.back()">返回</button>
+    </div>
+  </div>`;
+}
+
+function copyCode(){ navigator.clipboard.writeText(B.booking_code).then(()=>showToast('编号已复制','success')); }
+
+function openQR(){
+  Modal(`<h3>扫码签到</h3><div style="text-align:center;">
+    <div class="qr-placeholder" style="width:220px;height:220px;margin:0 auto 16px;">
+      <div style="text-align:center;"><div style="font-size:48px;margin-bottom:8px;">📱</div>
+      <div style="font-weight:600;font-size:1.2rem;letter-spacing:4px;margin-bottom:8px;">${B.booking_code}</div>
+      <div style="color:#64748b;font-size:12px;">（真实部署替换为二维码库生成）</div></div>
+    </div>
+    <p style="color:#64748b;font-size:13px;">会议室门口扫码签到<br>或访问 <b>/checkin?c=${B.booking_code}</b> 输入编号</p>
+    <p style="margin-top:10px;font-size:12px;">签到窗口: ${fmtDT(new Date(new Date(B.start_time).getTime()-15*60000))} ~ ${fmtDT(new Date(new Date(B.end_time).getTime()+15*60000))}</p>
+  </div><div class="modal-actions"><button class="btn btn-primary" data-action="cancel">关闭</button></div>`);
+}
+
+async function checkin(){
+  try { await API.post('/api/checkin', { code: B.booking_code }); showToast('签到成功！','success'); load(); }
+  catch(e) { showToast(e.message,'error'); }
+}
+
+async function cancelBooking(){
+  const r = await Modal(`<h3>取消预定</h3><form><div class="form-row"><label>取消原因</label>
+    <input name="reason" placeholder="例如: 会议改期"></div></form>
+    <div class="modal-actions"><button class="btn" data-action="cancel">再想想</button>
+    <button class="btn btn-danger" data-action="confirm">确认取消</button></div>`);
+  if(!r || r.action !== 'confirm') return;
+  try { await API.post('/api/bookings/'+B.id+'/cancel', { reason: r.form.reason||'用户取消' }); showToast('已取消','success'); load(); }
+  catch(e) { showToast(e.message,'error'); }
+}
+
+async function adminDelete(){
+  if(!confirm('确认强制删除此预定？（此操作不可恢复）')) return;
+  try { await API.del('/api/admin/bookings/'+B.id); showToast('已删除','success'); setTimeout(()=>location.href='/',800); }
+  catch(e) { showToast(e.message,'error'); }
+}
+
+async function editBooking(){
+  const room = R.find(r => r.id === B.room_id);
+  const stStr = new Date(B.start_time); const etStr = new Date(B.end_time);
+  const fst = `${stStr.getFullYear()}-${String(stStr.getMonth()+1).padStart(2,'0')}-${String(stStr.getDate()).padStart(2,'0')}T${String(stStr.getHours()).padStart(2,'0')}:${String(stStr.getMinutes()).padStart(2,'0')}`;
+  const fet = `${etStr.getFullYear()}-${String(etStr.getMonth()+1).padStart(2,'0')}-${String(etStr.getDate()).padStart(2,'0')}T${String(etStr.getHours()).padStart(2,'0')}:${String(etStr.getMinutes()).padStart(2,'0')}`;
+  const r = await Modal(`<h3>修改预定 · ${room.name}</h3><form>
+    <div class="form-row"><label>会议主题</label><input name="topic" required value="${escapeHtml(B.topic)}"></div>
+    <div class="form-row"><label>开始时间</label><input type="datetime-local" name="start_time" required value="${fst}"></div>
+    <div class="form-row"><label>结束时间</label><input type="datetime-local" name="end_time" required value="${fet}"></div>
+    <div class="form-row"><label>参会人数 (最多${room.capacity}人)</label><input type="number" name="attendees" min="1" max="${room.capacity}" value="${B.attendees}"></div>
+  </form><div class="modal-actions"><button class="btn" data-action="cancel">取消</button>
+  <button class="btn btn-primary" data-action="submit">保存修改</button></div>`);
+  if(!r || r.action !== 'submit') return;
+  try {
+    await API.put('/api/bookings/'+B.id, {
+      topic: r.form.topic, attendees: parseInt(r.form.attendees||1),
+      start_time: fromInputToUTC(r.form.start_time), end_time: fromInputToUTC(r.form.end_time)
+    });
+    showToast('修改成功','success'); load();
+  } catch(e) { showToast(e.message,'error'); }
+}
+
+function escapeHtml(s){ const div = document.createElement('div'); div.textContent = s; return div.innerHTML; }
+load();
+</script>
+</body></html>

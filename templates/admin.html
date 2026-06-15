@@ -1,0 +1,246 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>管理后台 · 会议室预定系统</title>
+<link rel="stylesheet" href="/static/css/style.css">
+</head>
+<body>
+<nav class="navbar">
+  <span class="brand">🏢 会议室预定</span>
+  <nav>
+    <a href="/">📋 会议室列表</a>
+    <a href="/calendar">📅 日历周视图</a>
+    <a href="/admin" class="active">⚙️ 管理后台</a>
+  </nav>
+  <div class="user">
+    <span>{{ .user.name }} 👑</span>
+    <button class="btn btn-sm" onclick="logout()">退出</button>
+  </div>
+</nav>
+<div class="container">
+  <div class="tabs">
+    <div class="tab active" data-tab="stats">📊 统计分析</div>
+    <div class="tab" data-tab="rooms">🏢 会议室管理</div>
+    <div class="tab" data-tab="bookings">📅 所有预定</div>
+    <div class="tab" data-tab="users">👥 用户管理</div>
+  </div>
+
+  <div id="tab-stats">
+    <div class="card">
+      <div style="margin-bottom:16px;">
+        <label style="font-size:14px;font-weight:500;">统计范围: </label>
+        <input type="date" id="stats-from" style="padding:6px 10px;border:1px solid #e2e8f0;border-radius:6px;">
+        ~ <input type="date" id="stats-to" style="padding:6px 10px;border:1px solid #e2e8f0;border-radius:6px;">
+        <button class="btn btn-sm btn-primary" onclick="loadStats()">查询</button>
+      </div>
+      <div id="stats-body"></div>
+    </div>
+  </div>
+
+  <div id="tab-rooms" style="display:none;">
+    <div class="card">
+      <div style="display:flex;align-items:center;gap:12px;margin-bottom:16px;">
+        <h3 style="margin:0;flex:1;">会议室列表</h3>
+        <button class="btn btn-primary btn-sm" onclick="editRoom(null)">+ 新增会议室</button>
+        <label style="font-size:13px;display:flex;align-items:center;gap:4px;"><input type="checkbox" id="show-disabled" onchange="loadRoomsAdmin()"> 显示已下架</label>
+      </div>
+      <table id="rooms-table" style="width:100%;border-collapse:collapse;font-size:14px;"></table>
+    </div>
+  </div>
+
+  <div id="tab-bookings" style="display:none;">
+    <div class="card">
+      <div style="display:flex;align-items:center;gap:12px;margin-bottom:16px;flex-wrap:wrap;">
+        <h3 style="margin:0;flex:1;">所有预定</h3>
+        <select id="bk-status" onchange="loadAllBookings()" style="padding:6px 10px;border:1px solid #e2e8f0;border-radius:6px;">
+          <option value="">全部状态</option>
+          <option value="booked">已预定</option>
+          <option value="ongoing">进行中</option>
+          <option value="completed">已完成</option>
+          <option value="canceled">已取消</option>
+          <option value="timeout">超时未到</option>
+        </select>
+      </div>
+      <table id="bookings-table" style="width:100%;border-collapse:collapse;font-size:14px;"></table>
+    </div>
+  </div>
+
+  <div id="tab-users" style="display:none;">
+    <div class="card">
+      <h3 style="margin-bottom:16px;">用户管理</h3>
+      <table id="users-table" style="width:100%;border-collapse:collapse;font-size:14px;"></table>
+    </div>
+  </div>
+</div>
+<script src="/static/js/app.js"></script>
+<script>
+function logout(){ fetch('/api/logout',{method:'POST'}).then(()=>location.href='/login'); }
+initSSE();
+
+document.querySelectorAll('.tab').forEach(t => t.addEventListener('click', () => {
+  document.querySelectorAll('.tab').forEach(x=>x.classList.remove('active'));
+  t.classList.add('active');
+  const tab = t.dataset.tab;
+  ['stats','rooms','bookings','users'].forEach(k => {
+    document.getElementById('tab-'+k).style.display = (k===tab?'block':'none');
+  });
+  if(tab==='stats') loadStats();
+  if(tab==='rooms') loadRoomsAdmin();
+  if(tab==='bookings') loadAllBookings();
+  if(tab==='users') loadUsers();
+}));
+
+function td(s, cls=''){ return `<td style="padding:10px;border-bottom:1px solid #e2e8f0;${cls}">${s}</td>`; }
+function th(s){ return `<th style="padding:10px;border-bottom:2px solid #e2e8f0;text-align:left;background:#f8fafc;font-size:12px;">${s}</th>`; }
+
+// ===== STATS =====
+function loadStats(){
+  const fromEl = document.getElementById('stats-from');
+  const toEl = document.getElementById('stats-to');
+  const today = new Date();
+  const monthAgo = new Date(); monthAgo.setDate(monthAgo.getDate()-30);
+  if(!fromEl.value) fromEl.value = monthAgo.toISOString().slice(0,10);
+  if(!toEl.value) toEl.value = today.toISOString().slice(0,10);
+  const from = new Date(fromEl.value + 'T00:00:00').toISOString();
+  const to = new Date(toEl.value + 'T23:59:59').toISOString();
+  API.get('/api/admin/stats?from='+from+'&to='+to).then(d => renderStats(d)).catch(e=>showToast(e.message,'error'));
+}
+function renderStats(d){
+  const el = document.getElementById('stats-body');
+  const totalMinutes = d.total_minutes || 0;
+  const hours = Math.floor(totalMinutes/60), mins = totalMinutes%60;
+  el.innerHTML = `
+    <div class="stats-grid">
+      <div class="stat-card"><div class="label">总预定数</div><div class="value">${d.total_bookings||0}</div></div>
+      <div class="stat-card"><div class="label">总会议时长</div><div class="value">${hours}h${mins}m</div></div>
+      <div class="stat-card"><div class="label">超时未到</div><div class="value" style="color:#dc2626;">${d.timeout_count||0}</div></div>
+      <div class="stat-card"><div class="label">已取消</div><div class="value" style="color:#64748b;">${d.canceled_count||0}</div></div>
+    </div>
+    <h4 style="margin:20px 0 12px;">各会议室使用情况</h4>
+    <table style="width:100%;border-collapse:collapse;font-size:13px;margin-bottom:24px;">
+      <thead><tr>${th('会议室')}${th('预定次数')}${th('使用时长')}${th('占比')}</tr></thead>
+      <tbody>${(d.rooms||[]).map(r=>{
+        const dur = r.duration_seconds/60;
+        const pct = totalMinutes>0 ? (dur/totalMinutes*100).toFixed(1) : 0;
+        const hr = Math.floor(dur/60), mn = Math.round(dur%60);
+        return `<tr>${td(r.name)}${td(r.count)}${td(`${hr}h${mn}m`)}${td(`
+          <div style="background:#e2e8f0;border-radius:4px;height:18px;position:relative;min-width:120px;">
+            <div style="background:#2563eb;width:${pct}%;height:100%;border-radius:4px;"></div>
+            <span style="position:absolute;inset:0;display:flex;align-items:center;justify-content:center;font-size:11px;color:#0f172a;font-weight:500;">${pct}%</span>
+          </div>
+        `)}</tr>`;
+      }).join('')}</tbody>
+    </table>
+    <h4 style="margin:20px 0 12px;">热门时段分布 (按开始时间)</h4>
+    <div class="hours-chart">
+      ${Array.from({length:24},(_,h)=>{
+        const c = (d.hours||{})[h] || 0;
+        const max = Math.max(...Object.values(d.hours||{}), 1);
+        const hh = c>0 ? Math.max(8, c/max*140) : 4;
+        return `<div class="bar" data-count="${c}次" style="height:${hh}px;${c===max?'background:#ef4444;':''}" title="${h}:00"></div>`;
+      }).join('')}
+    </div>
+    <div class="hours-labels">
+      ${Array.from({length:24},(_,h)=>`<div>${h}</div>`).join('')}
+    </div>`;
+}
+
+// ===== ROOMS =====
+function loadRoomsAdmin(){
+  const showDisabled = document.getElementById('show-disabled').checked;
+  API.get('/api/rooms' + (showDisabled?'?disabled=1':'')).then(list => renderRoomsAdmin(list)).catch(e=>showToast(e.message,'error'));
+}
+function renderRoomsAdmin(list){
+  const tb = document.getElementById('rooms-table');
+  tb.innerHTML = `<thead><tr>${th('ID')}${th('名称')}${th('楼层')}${th('容量')}${th('设备')}${th('状态')}${th('操作')}</tr></thead>
+    <tbody>${list.map(r=>{
+      const devs=[]; if(r.devices&1)devs.push('投影'); if(r.devices&2)devs.push('电视'); if(r.devices&4)devs.push('视频会议'); if(r.devices&8)devs.push('白板');
+      return `<tr>${td(r.id)}${td(r.name)}${td(r.floor+'楼')}${td(r.capacity+'人')}${td(devs.join('、')||'无')}
+        ${td(r.enabled ? '<span class=\"status-badge status-ongoing\">启用中</span>' : '<span class=\"status-badge status-canceled\">已下架</span>')}
+        ${td(`<button class="btn btn-sm" onclick='editRoom(${JSON.stringify(r)})'>编辑</button>
+          <button class="btn btn-sm ${r.enabled?'':'btn-success'}" onclick="toggleRoom(${r.id},${r.enabled?0:1})">${r.enabled?'下架':'启用'}</button>
+          <button class="btn btn-sm btn-danger" onclick="deleteRoom(${r.id})">删除</button>`)}</tr>`;
+    }).join('')}</tbody>`;
+}
+async function editRoom(r){
+  const isNew = !r;
+  const dev = isNew ? 0 : r.devices;
+  const ret = await Modal(`<h3>${isNew?'新增':'编辑'}会议室</h3><form>
+    <div class="form-row"><label>名称</label><input name="name" required value="${r?escapeHtml(r.name):''}"></div>
+    <div class="form-row"><label>楼层</label><input type="number" name="floor" required min="1" value="${r?r.floor:1}"></div>
+    <div class="form-row"><label>容量 (人数)</label><input type="number" name="capacity" required min="1" value="${r?r.capacity:10}"></div>
+    <div class="form-row"><label>设备配置 (多选)</label>
+      <label style="display:flex;align-items:center;gap:6px;margin:6px 0;"><input type="checkbox" name="d1" value="1" ${(dev&1)?'checked':''}>投影</label>
+      <label style="display:flex;align-items:center;gap:6px;margin:6px 0;"><input type="checkbox" name="d2" value="2" ${(dev&2)?'checked':''}>电视</label>
+      <label style="display:flex;align-items:center;gap:6px;margin:6px 0;"><input type="checkbox" name="d3" value="4" ${(dev&4)?'checked':''}>视频会议</label>
+      <label style="display:flex;align-items:center;gap:6px;margin:6px 0;"><input type="checkbox" name="d4" value="8" ${(dev&8)?'checked':''}>白板</label>
+    </div>
+    <div class="form-row"><label>启用</label>
+      <select name="enabled"><option value="1" ${r&&r.enabled?'selected':''}>启用</option><option value="0" ${r&&!r.enabled?'selected':''}>下架</option></select>
+    </div></form>
+    <div class="modal-actions"><button class="btn" data-action="cancel">取消</button>
+    <button class="btn btn-primary" data-action="submit">保存</button></div>`);
+  if(!ret||ret.action!=='submit') return;
+  const f=ret.form; let devices=0;
+  if(f.d1) devices|=1; if(f.d2) devices|=2; if(f.d3) devices|=4; if(f.d4) devices|=8;
+  const payload={name:f.name,floor:parseInt(f.floor),capacity:parseInt(f.capacity),devices,enabled:f.enabled==='1'};
+  try{
+    if(isNew) await API.post('/api/admin/rooms', payload);
+    else await API.put('/api/admin/rooms/'+r.id, {...payload, id:r.id});
+    showToast('保存成功','success'); loadRoomsAdmin();
+  } catch(e){ showToast(e.message,'error'); }
+}
+async function toggleRoom(id,enabled){
+  try{ const r=await API.get('/api/rooms/'+id); r.enabled=!!enabled; await API.put('/api/admin/rooms/'+id,r); showToast('操作成功','success'); loadRoomsAdmin(); }
+  catch(e){ showToast(e.message,'error'); }
+}
+async function deleteRoom(id){ if(!confirm('确认删除此会议室？'))return; try{ await API.del('/api/admin/rooms/'+id); showToast('已删除','success'); loadRoomsAdmin(); } catch(e){ showToast(e.message,'error'); } }
+
+// ===== BOOKINGS =====
+function loadAllBookings(){
+  const status = document.getElementById('bk-status').value;
+  const url = '/api/bookings' + (status?'?status='+status:'');
+  API.get(url).then(list => renderBookingsAdmin(list)).catch(e=>showToast(e.message,'error'));
+}
+function renderBookingsAdmin(list){
+  const tb = document.getElementById('bookings-table');
+  tb.innerHTML = `<thead><tr>${th('ID')}${th('主题')}${th('会议室')}${th('预定人')}${th('时间')}${th('状态')}${th('签到')}${th('操作')}</tr></thead>
+    <tbody>${list.slice(0,200).map(b=>`<tr>
+      ${td(b.id)}
+      ${td(`<a href="/bookings/${b.id}" target="_blank" style="font-weight:500;">${escapeHtml(b.topic)}</a>
+        <div style="font-size:11px;color:#64748b;margin-top:2px;">编号: ${b.booking_code}</div>`)}
+      ${td('Room #'+b.room_id)}
+      ${td(b.user_name)}
+      ${td(`${fmtDate(b.start_time)}<br><span style="color:#64748b;font-size:12px;">${fmtTime(b.start_time)}~${fmtTime(b.end_time)}</span>`)}
+      ${td(`<span class="status-badge status-${b.status}">${statusLabel(b.status)}</span>`)}
+      ${td(b.checked_in?'<span class=\"status-badge status-ongoing\">✓ 已签到</span>':'—')}
+      ${td(`<button class="btn btn-sm btn-danger" onclick="forceDelete(${b.id})">强制删除</button>`)}
+    </tr>`).join('')}</tbody>`;
+  if(list.length>200) tb.innerHTML += `<div style="color:#64748b;font-size:12px;padding:10px;">仅显示最近200条，请使用状态筛选</div>`;
+}
+async function forceDelete(id){ if(!confirm('确认强制删除此预定？（不可恢复）'))return; try{ await API.del('/api/admin/bookings/'+id); showToast('已删除','success'); loadAllBookings(); } catch(e){ showToast(e.message,'error'); } }
+
+// ===== USERS =====
+function loadUsers(){
+  API.get('/api/admin/users').then(list => renderUsers(list)).catch(e=>showToast(e.message,'error'));
+}
+function renderUsers(list){
+  const tb = document.getElementById('users-table');
+  tb.innerHTML = `<thead><tr>${th('ID')}${th('姓名')}${th('企业微信ID')}${th('邮箱')}${th('时区')}${th('角色')}${th('操作')}</tr></thead>
+    <tbody>${list.map(u=>`<tr>
+      ${td(u.id)}${td(u.name)}${td(u.wechat_user_id)}${td(u.email||'-')}${td(u.timezone)}
+      ${td(u.is_admin?'<span class=\"status-badge status-booked\">管理员</span>':'<span class=\"status-badge\">员工</span>')}
+      ${td(`<button class="btn btn-sm" onclick="toggleAdmin(${u.id},${u.is_admin?0:1})">${u.is_admin?'取消管理员':'设为管理员'}</button>`)}
+    </tr>`).join('')}</tbody>`;
+}
+async function toggleAdmin(id,isAdmin){
+  try{ await API.put('/api/admin/users/'+id+'/admin',{is_admin:!!isAdmin}); showToast('操作成功','success'); loadUsers(); }
+  catch(e){ showToast(e.message,'error'); }
+}
+
+function escapeHtml(s){ const d=document.createElement('div'); d.textContent=s||''; return d.innerHTML; }
+
+loadStats();
+</script>
+</body></html>

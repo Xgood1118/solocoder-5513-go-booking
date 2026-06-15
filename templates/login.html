@@ -1,0 +1,36 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>登录 · 会议室预定系统</title>
+<link rel="stylesheet" href="/static/css/style.css">
+</head>
+<body class="login-page">
+<div class="login-card">
+  <h1>🏢 会议室预定系统</h1>
+  <p class="subtitle">企业微信扫码登录（演示模式 · 选择身份快速体验）</p>
+  <div id="login-buttons"></div>
+  <div style="margin-top:20px;padding:12px;background:#f8fafc;border-radius:8px;font-size:12px;color:#64748b;">
+    💡 演示说明：本页模拟企业微信扫码登录。上线生产后将替换为真实 OAuth 扫码授权流程。
+  </div>
+</div>
+<script>
+const users = [{uid:'wx_admin',name:'管理员',email:'admin@company.com',role:'管理员'},
+  {uid:'wx_zhangsan',name:'张三',email:'zhangsan@company.com',role:'员工'},
+  {uid:'wx_lisi',name:'李四',email:'lisi@company.com',role:'员工'}];
+const ct = document.getElementById('login-buttons');
+users.forEach(u => {
+  const btn = document.createElement('button');
+  btn.className = 'login-btn' + (u.role==='管理员'?' admin':'');
+  btn.innerHTML = `<div class="avatar">${u.name[0]}</div><div><div style="font-weight:600;">${u.name}</div><div style="font-size:12px;color:#64748b;">${u.email}</div></div><span class="role-badge">${u.role}</span>`;
+  btn.onclick = async () => {
+    try {
+      const res = await fetch('/api/login/mock', {method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({wechat_user_id:u.uid})});
+      await res.json();
+      location.href = '/';
+    } catch(e) { alert('登录失败: '+e.message); }
+  };
+  ct.appendChild(btn);
+});
+</script>
+</body></html>

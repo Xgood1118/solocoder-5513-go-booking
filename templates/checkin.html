@@ -1,0 +1,81 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>会议室签到</title>
+<link rel="stylesheet" href="/static/css/style.css">
+</head>
+<body class="checkin-page">
+<div class="login-card" style="max-width:480px;">
+  <h1 style="text-align:center;">✍️ 会议室签到</h1>
+  <p class="subtitle" style="text-align:center;">输入8位会议编号或扫描门口二维码</p>
+  <div class="qr-placeholder" style="width:200px;height:200px;">
+    <div style="text-align:center;"><div style="font-size:48px;margin-bottom:8px;">📱</div>
+    <div style="color:#64748b;font-size:12px;">扫一扫快速签到</div></div>
+  </div>
+  <form id="ci-form" style="margin-top:20px;">
+    <div class="form-row">
+      <label>会议编号</label>
+      <input id="ci-code" type="text" maxlength="8" placeholder="输入8位编号，例如 a1b2c3d4"
+        style="font-size:20px;padding:16px;letter-spacing:4px;text-align:center;text-transform:lowercase;" autocomplete="off">
+    </div>
+    <button class="btn btn-primary" style="width:100%;padding:14px;font-size:16px;" type="submit">确认签到</button>
+  </form>
+  <div id="ci-result" style="margin-top:20px;display:none;"></div>
+  <div style="margin-top:24px;padding:12px;background:#f0fdf4;border-radius:8px;font-size:12px;color:#065f46;line-height:1.8;">
+    💡 <b>签到说明</b><br>
+    • 签到窗口: 会议开始前15分钟 ~ 结束后15分钟<br>
+    • 开始15分钟后未签到 → 自动释放会议室(超时未到)<br>
+    • 忘记带手机 → 让同事在预定详情页帮你签到
+  </div>
+  <div style="margin-top:16px;text-align:center;">
+    <a href="/" style="color:#fff;text-decoration:underline;font-size:13px;opacity:.9;">返回首页 →</a>
+  </div>
+</div>
+<script>
+const params = new URLSearchParams(location.search);
+const preCode = params.get('c') || params.get('code');
+if(preCode){ document.getElementById('ci-code').value = preCode; }
+
+const codeInput = document.getElementById('ci-code');
+codeInput.addEventListener('input', e => {
+  e.target.value = e.target.value.replace(/[^a-fA-F0-9]/g,'').toLowerCase();
+});
+
+function showResult(ok, msg, data){
+  const r = document.getElementById('ci-result'); r.style.display = 'block';
+  r.style.padding = '16px'; r.style.borderRadius = '8px';
+  r.style.background = ok ? '#dcfce7' : '#fee2e2';
+  r.style.color = ok ? '#065f46' : '#991b1b';
+  let html = `<div style="font-size:32px;text-align:center;margin-bottom:8px;">${ok?'✅':'❌'}</div>`;
+  html += `<div style="text-align:center;font-weight:600;margin-bottom:8px;">${ok?'签到成功':'签到失败'}</div>`;
+  html += `<div style="text-align:center;font-size:13px;">${msg}</div>`;
+  if(data && ok){
+    html += `<div style="margin-top:12px;padding-top:12px;border-top:1px dashed rgba(0,0,0,.15);font-size:12px;line-height:1.8;">`;
+    html += `📌 <b>${escapeHtml(data.topic||'')}</b><br>`;
+    html += `📍 会议室: ${data.room||'-'}<br>`;
+    html += `👤 预定人: ${data.user_name||'-'}<br>`;
+    html += `🕐 ${fmtTime(data.start_time)} ~ ${fmtTime(data.end_time)}`;
+    html += `</div>`;
+  }
+  r.innerHTML = html;
+}
+
+function escapeHtml(s){ const d=document.createElement('div'); d.textContent=s||''; return d.innerHTML; }
+function fmtTime(s){ if(!s) return ''; const d=new Date(s); return `${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,'0')}-${String(d.getDate()).padStart(2,'0')} ${String(d.getHours()).padStart(2,'0')}:${String(d.getMinutes()).padStart(2,'0')}`; }
+
+document.getElementById('ci-form').addEventListener('submit', async e => {
+  e.preventDefault();
+  const code = codeInput.value.trim().toLowerCase();
+  if(code.length !== 8){ showToast('请输入8位会议编号','error'); return; }
+  try {
+    const res = await fetch('/api/checkin/quick/' + code);
+    const data = await res.json();
+    if(!res.ok) throw new Error(data.error || '签到失败');
+    showResult(true, '签到成功，请进入会议室就坐 👋', data);
+  } catch(err) {
+    showResult(false, err.message || '签到失败');
+  }
+});
+</script>
+</body></html>
